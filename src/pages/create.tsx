@@ -9,12 +9,47 @@ import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/use-toast"
 import { useAuth } from "@/contexts/auth-context"
+import { apiFetch } from "@/lib/api"
 
 interface LinkItem {
   title: string
   url: string
   description: string
   icon: string
+}
+
+type CustomBlockType = "header" | "text" | "divider" | "image" | "embed" | "sticker"
+
+interface CustomBlock {
+  id: string
+  type: CustomBlockType
+  heading?: string
+  level?: 1 | 2 | 3
+  markdown?: string
+  imageUrl?: string
+  caption?: string
+  embedUrl?: string
+  emoji?: string
+}
+
+interface PortalTheme {
+  preset?: string
+  colors?: {
+    primary: string
+    secondary: string
+    background: string
+    text: string
+    accent: string
+  }
+  layout?: "grid" | "list"
+}
+
+function makeBlockId() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID()
+  }
+
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
 }
 
 export function CreatePortalPage() {
@@ -24,6 +59,16 @@ export function CreatePortalPage() {
   const [isPrivate, setIsPrivate] = useState(false)
   const [accessKey, setAccessKey] = useState("")
   const [links, setLinks] = useState<LinkItem[]>([{ title: "", url: "", description: "", icon: "" }])
+  const [customBlocks, setCustomBlocks] = useState<CustomBlock[]>([])
+  const [themePreset, setThemePreset] = useState("ocean")
+  const [themeLayout, setThemeLayout] = useState<"grid" | "list">("grid")
+  const [themeColors, setThemeColors] = useState({
+    primary: "#0891b2",
+    secondary: "#cffafe",
+    background: "#f8fafc",
+    text: "#0f172a",
+    accent: "#22d3ee",
+  })
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [mounted, setMounted] = useState(false)
 
@@ -68,6 +113,25 @@ export function CreatePortalPage() {
 
   const updateLink = (index: number, field: keyof LinkItem, value: string) => {
     setLinks(links.map((link, i) => (i === index ? { ...link, [field]: value } : link)))
+  }
+
+  const addCustomBlock = (type: CustomBlockType) => {
+    setCustomBlocks((prev) => [
+      ...prev,
+      {
+        id: makeBlockId(),
+        type,
+        level: 2,
+      },
+    ])
+  }
+
+  const removeCustomBlock = (id: string) => {
+    setCustomBlocks((prev) => prev.filter((block) => block.id !== id))
+  }
+
+  const updateCustomBlock = (id: string, patch: Partial<CustomBlock>) => {
+    setCustomBlocks((prev) => prev.map((block) => (block.id === id ? { ...block, ...patch } : block)))
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -118,10 +182,100 @@ export function CreatePortalPage() {
       return { ...link, url }
     })
 
+    const normalizedCustomBlocks = customBlocks
+      .map((block, index) => {
+        if (block.type === "header" && block.heading) {
+          return {
+            id: block.id,
+            type: "header",
+            order: index,
+            content: {
+              heading: block.heading,
+              level: block.level || 2,
+            },
+          }
+        }
+
+        if (block.type === "text" && block.markdown) {
+          return {
+            id: block.id,
+            type: "text",
+            order: index,
+            content: {
+              markdown: block.markdown,
+            },
+          }
+        }
+
+        if (block.type === "divider") {
+          return {
+            id: block.id,
+            type: "divider",
+            order: index,
+            content: {},
+          }
+        }
+
+        if (block.type === "image" && block.imageUrl) {
+          return {
+            id: block.id,
+            type: "image",
+            order: index,
+            content: {
+              imageUrl: block.imageUrl,
+              caption: block.caption,
+            },
+          }
+        }
+
+        if (block.type === "embed" && block.embedUrl) {
+          return {
+            id: block.id,
+            type: "embed",
+            order: index,
+            content: {
+              embedUrl: block.embedUrl,
+            },
+          }
+        }
+
+        if (block.type === "sticker" && block.emoji) {
+          return {
+            id: block.id,
+            type: "sticker",
+            order: index,
+            content: {
+              emoji: block.emoji,
+            },
+          }
+        }
+
+        return null
+      })
+      .filter(Boolean)
+
+    const linkBlocks = formattedLinks.map((link, index) => ({
+      id: makeBlockId(),
+      type: "link",
+      order: normalizedCustomBlocks.length + index,
+      content: {
+        title: link.title,
+        url: link.url,
+        description: link.description || undefined,
+        icon: link.icon || undefined,
+      },
+    }))
+
+    const theme: PortalTheme = {
+      preset: themePreset,
+      layout: themeLayout,
+      colors: themeColors,
+    }
+
     setIsSubmitting(true)
 
     try {
-      const response = await fetch("/api/portals", {
+      const response = await apiFetch("/api/portals", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -132,6 +286,8 @@ export function CreatePortalPage() {
           isPrivate,
           accessKey: isPrivate ? accessKey : undefined,
           links: formattedLinks,
+          blocks: [...normalizedCustomBlocks, ...linkBlocks],
+          theme,
         }),
       })
 
@@ -143,7 +299,7 @@ export function CreatePortalPage() {
           description: `Your portal is available at /${username}/${portalName}`,
         })
 
-        window.location.href = `/${username}/${portalName}${isPrivate ? `?key=${accessKey}` : ""}`
+        window.location.href = `/${username}/${portalName}`
         return
       }
 
@@ -249,7 +405,144 @@ export function CreatePortalPage() {
                 />
               </div>
             )}
+
+            <div className="grid gap-4 pt-2 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label htmlFor="themePreset">Theme Preset</Label>
+                <select
+                  id="themePreset"
+                  className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                  value={themePreset}
+                  onChange={(e) => setThemePreset(e.target.value)}
+                >
+                  <option value="ocean">Ocean</option>
+                  <option value="sunset">Sunset</option>
+                  <option value="forest">Forest</option>
+                  <option value="minimal">Minimal</option>
+                </select>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="themeLayout">Link Layout</Label>
+                <select
+                  id="themeLayout"
+                  className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                  value={themeLayout}
+                  onChange={(e) => setThemeLayout(e.target.value as "grid" | "list")}
+                >
+                  <option value="grid">Grid</option>
+                  <option value="list">List</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-5">
+              {Object.entries(themeColors).map(([key, value]) => (
+                <div key={key} className="space-y-2">
+                  <Label htmlFor={`theme-${key}`}>{key}</Label>
+                  <Input
+                    id={`theme-${key}`}
+                    value={value}
+                    onChange={(e) => setThemeColors((prev) => ({ ...prev, [key]: e.target.value }))}
+                  />
+                </div>
+              ))}
+            </div>
           </div>
+        </div>
+
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-xl font-semibold">Rich Content Blocks</h2>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="outline" size="sm" onClick={() => addCustomBlock("header")}>Add Header</Button>
+              <Button type="button" variant="outline" size="sm" onClick={() => addCustomBlock("text")}>Add Text</Button>
+              <Button type="button" variant="outline" size="sm" onClick={() => addCustomBlock("divider")}>Add Divider</Button>
+              <Button type="button" variant="outline" size="sm" onClick={() => addCustomBlock("image")}>Add Image</Button>
+              <Button type="button" variant="outline" size="sm" onClick={() => addCustomBlock("embed")}>Add Embed</Button>
+              <Button type="button" variant="outline" size="sm" onClick={() => addCustomBlock("sticker")}>Add Sticker</Button>
+            </div>
+          </div>
+
+          {customBlocks.length === 0 ? (
+            <div className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
+              Optional: add rich blocks like headers, text, images, embeds, dividers, and stickers above your links.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {customBlocks.map((block, index) => (
+                <div key={block.id} className="rounded-lg border p-4">
+                  <div className="mb-3 flex items-center justify-between">
+                    <p className="text-sm font-medium">Block #{index + 1}: {block.type}</p>
+                    <Button type="button" variant="ghost" size="sm" onClick={() => removeCustomBlock(block.id)}>
+                      <Trash2 className="h-4 w-4 text-destructive" />
+                    </Button>
+                  </div>
+
+                  {block.type === "header" && (
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <Input
+                        placeholder="Heading text"
+                        value={block.heading || ""}
+                        onChange={(e) => updateCustomBlock(block.id, { heading: e.target.value })}
+                      />
+                      <select
+                        className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                        value={block.level || 2}
+                        onChange={(e) => updateCustomBlock(block.id, { level: Number(e.target.value) as 1 | 2 | 3 })}
+                      >
+                        <option value={1}>H1</option>
+                        <option value={2}>H2</option>
+                        <option value={3}>H3</option>
+                      </select>
+                    </div>
+                  )}
+
+                  {block.type === "text" && (
+                    <Textarea
+                      placeholder="Write your text content"
+                      value={block.markdown || ""}
+                      onChange={(e) => updateCustomBlock(block.id, { markdown: e.target.value })}
+                    />
+                  )}
+
+                  {block.type === "image" && (
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <Input
+                        placeholder="https://example.com/image.png"
+                        value={block.imageUrl || ""}
+                        onChange={(e) => updateCustomBlock(block.id, { imageUrl: e.target.value })}
+                      />
+                      <Input
+                        placeholder="Caption (optional)"
+                        value={block.caption || ""}
+                        onChange={(e) => updateCustomBlock(block.id, { caption: e.target.value })}
+                      />
+                    </div>
+                  )}
+
+                  {block.type === "embed" && (
+                    <Input
+                      placeholder="https://..."
+                      value={block.embedUrl || ""}
+                      onChange={(e) => updateCustomBlock(block.id, { embedUrl: e.target.value })}
+                    />
+                  )}
+
+                  {block.type === "sticker" && (
+                    <Input
+                      placeholder="Emoji (e.g. ⭐)"
+                      value={block.emoji || ""}
+                      onChange={(e) => updateCustomBlock(block.id, { emoji: e.target.value })}
+                    />
+                  )}
+
+                  {block.type === "divider" && (
+                    <p className="text-sm text-muted-foreground">Divider block will render as a horizontal separator.</p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="space-y-4">

@@ -1,10 +1,52 @@
 import crypto from "node:crypto"
 import { type Request } from "express"
-import { SESSION_SECRET } from "../config/constants"
+import { SESSION_COOKIE_NAME, SESSION_SECRET } from "../config/constants"
 import { type SignedCookiePayload, type UserSession } from "../../schemas"
 
 function toBase64Url(input: Buffer) {
   return input.toString("base64url")
+}
+
+function fromBase64Url(input: string) {
+  return Buffer.from(input, "base64url")
+}
+
+function getSessionEncryptionKey() {
+  return crypto.createHash("sha256").update(SESSION_SECRET || "dev-secret").digest()
+}
+
+function encryptCookieValue(value: string) {
+  const iv = crypto.randomBytes(12)
+  const cipher = crypto.createCipheriv("aes-256-gcm", getSessionEncryptionKey(), iv)
+  const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()])
+  const tag = cipher.getAuthTag()
+
+  return `v1.${toBase64Url(iv)}.${toBase64Url(encrypted)}.${toBase64Url(tag)}`
+}
+
+function decryptCookieValue(value: string) {
+  if (!value.startsWith("v1.")) {
+    return value
+  }
+
+  const parts = value.split(".")
+  if (parts.length !== 4) {
+    return null
+  }
+
+  const [, ivPart, encryptedPart, tagPart] = parts
+  const iv = fromBase64Url(ivPart)
+  const encrypted = fromBase64Url(encryptedPart)
+  const tag = fromBase64Url(tagPart)
+
+  try {
+    const decipher = crypto.createDecipheriv("aes-256-gcm", getSessionEncryptionKey(), iv)
+    decipher.setAuthTag(tag)
+    const decrypted = Buffer.concat([decipher.update(encrypted), decipher.final()])
+    return decrypted.toString("utf8")
+  } catch {
+    return null
+  }
 }
 
 function createCookieSignature(value: string) {
@@ -12,9 +54,10 @@ function createCookieSignature(value: string) {
 }
 
 export function createSignedCookie(value: string): SignedCookiePayload {
+  const encryptedValue = encryptCookieValue(value)
   return {
-    value,
-    signature: createCookieSignature(value),
+    value: encryptedValue,
+    signature: createCookieSignature(encryptedValue),
   }
 }
 
@@ -38,7 +81,7 @@ export function verifySignedCookie(signedValue: string) {
     return null
   }
 
-  return value
+  return decryptCookieValue(value)
 }
 
 export function getCookieValue(req: Request, name: string) {
@@ -85,7 +128,6 @@ export function buildExpiredCookie(name: string) {
 }
 
 export function getSessionUser(req: Request): UserSession | null {
-  const { SESSION_COOKIE_NAME } = require("../config/constants")
   const rawCookie = getCookieValue(req, SESSION_COOKIE_NAME)
   if (!rawCookie) {
     return null

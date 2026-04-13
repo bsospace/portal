@@ -43,10 +43,18 @@ export async function extendPortalLifetimeBySlug(username: string, portalName: s
 
 export async function extendUserPortals(userId: string, username: string) {
   const now = new Date()
+  const extensionThreshold = addMonths(now, 1)
   const nextExpiry = addMonths(now, PORTAL_ACTIVITY_EXTENSION_MONTHS)
 
   await Portal.updateMany(
-    { ownerUserId: userId, username },
+    {
+      ownerUserId: userId,
+      username,
+      $or: [
+        { expiresAt: { $lt: extensionThreshold } },
+        { expiresAt: { $exists: false } },
+      ],
+    },
     {
       $set: {
         lastAccessedAt: now,

@@ -12,7 +12,7 @@ import {
   APP_URL,
 } from "../config/constants"
 import { UsernameChangeRequestSchema } from "../../schemas"
-import { getCookieValue, buildCookie, buildExpiredCookie, createSignedCookie, getSessionUser } from "../utils/cookies"
+import { getCookieValue, buildCookie, buildExpiredCookie, createSignedCookie, getSessionUser, verifySignedCookie } from "../utils/cookies"
 import { getQueryValue, getParam, sanitizeUsername, addMonths } from "../utils/string"
 import { requireAuthenticated } from "../middleware/auth"
 import { validateBody } from "../middleware/validation"
@@ -87,7 +87,6 @@ export function setupAuthRoutes(router: Router) {
         return
       }
 
-      const { verifySignedCookie } = require("../utils/cookies")
       const verifiedOAuthCookie = verifySignedCookie(rawOAuthCookie)
       if (!verifiedOAuthCookie) {
         res.redirect(`${APP_URL}/?auth=failed`)

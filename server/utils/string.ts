@@ -1,19 +1,24 @@
 import crypto from "node:crypto"
 
-export function getParam(value: string | string[] | undefined) {
-  if (Array.isArray(value)) {
-    return value[0]
+function toSafeString(value: unknown) {
+  if (typeof value === "string") {
+    return String(value)
   }
 
-  return value
+  if (Array.isArray(value)) {
+    const first = value[0]
+    return typeof first === "string" ? String(first) : undefined
+  }
+
+  return undefined
 }
 
-export function getQueryValue(value: string | string[] | undefined) {
-  if (Array.isArray(value)) {
-    return value[0]
-  }
+export function getParam(value: unknown) {
+  return toSafeString(value)
+}
 
-  return value
+export function getQueryValue(value: unknown) {
+  return toSafeString(value)
 }
 
 export function encodeCachePart(value: string | number | undefined | null) {

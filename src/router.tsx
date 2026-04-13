@@ -19,6 +19,11 @@ const PortalPage = lazy(async () => {
   return { default: module.PortalPage }
 })
 
+const PortalAnalyticsPage = lazy(async () => {
+  const module = await import("@/src/pages/portal-analytics")
+  return { default: module.PortalAnalyticsPage }
+})
+
 const AboutPage = lazy(async () => {
   const module = await import("@/src/pages/about")
   return { default: module.AboutPage }
@@ -138,6 +143,12 @@ const portalRoute = createRoute({
   component: withSuspense(PortalPage),
 })
 
+const portalAnalyticsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/$username/$portalName/analytics",
+  component: withSuspense(PortalAnalyticsPage),
+})
+
 const routeTree = rootRoute.addChildren([
   indexRoute,
   createRoutePage,
@@ -145,6 +156,7 @@ const routeTree = rootRoute.addChildren([
   privacyRoute,
   termsRoute,
   portalRoute,
+  portalAnalyticsRoute,
 ])
 
 export const router = createRouter({

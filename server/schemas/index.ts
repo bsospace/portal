@@ -59,6 +59,57 @@ export const LinkWithIdSchema = PartialLinkInputSchema.extend({
 
 export type LinkWithId = z.infer<typeof LinkWithIdSchema>
 
+export const BlockTypeSchema = z.enum(["link", "text", "image", "sticker", "embed", "divider", "header"])
+
+export const BlockContentSchema = z.object({
+  title: z.string().max(200).optional(),
+  url: z.string().url().optional(),
+  icon: z.string().optional(),
+  description: z.string().max(500).optional(),
+  markdown: z.string().max(10000).optional(),
+  imageUrl: z.string().url().optional(),
+  caption: z.string().max(500).optional(),
+  emoji: z.string().max(32).optional(),
+  size: z.enum(["sm", "md", "lg"]).optional(),
+  embedUrl: z.string().url().optional(),
+  embedType: z.enum(["youtube", "spotify", "twitter"]).optional(),
+  heading: z.string().max(200).optional(),
+  level: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
+})
+
+export const BlockStyleSchema = z.object({
+  backgroundColor: z.string().max(64).optional(),
+  textColor: z.string().max(64).optional(),
+  width: z.enum(["full", "half", "third"]).optional(),
+  alignment: z.enum(["left", "center", "right"]).optional(),
+})
+
+export const BlockInputSchema = z.object({
+  id: z.string().min(1).max(100),
+  type: BlockTypeSchema,
+  order: z.number().int().min(0).max(100000),
+  content: BlockContentSchema,
+  style: BlockStyleSchema.optional(),
+})
+
+export type BlockInput = z.infer<typeof BlockInputSchema>
+
+export const PortalThemeSchema = z.object({
+  preset: z.string().max(50).optional(),
+  colors: z
+    .object({
+      primary: z.string().max(32),
+      secondary: z.string().max(32),
+      background: z.string().max(32),
+      text: z.string().max(32),
+      accent: z.string().max(32),
+    })
+    .optional(),
+  layout: z.enum(["grid", "list"]).optional(),
+})
+
+export type PortalTheme = z.infer<typeof PortalThemeSchema>
+
 // ============================================================================
 // PORTAL SCHEMAS
 // ============================================================================
@@ -76,7 +127,9 @@ export const PortalBodySchema = z.object({
     .optional(),
   isPrivate: z.boolean().optional(),
   accessKey: z.string().max(100).optional(),
-  links: z.array(LinkInputSchema).optional(),
+  links: z.array(LinkInputSchema).max(100, "Maximum 100 links allowed").optional(),
+  blocks: z.array(BlockInputSchema).max(300, "Maximum 300 blocks allowed").optional(),
+  theme: PortalThemeSchema.optional(),
 })
 
 export type PortalBody = z.infer<typeof PortalBodySchema>
@@ -86,7 +139,9 @@ export const PortalCreateSchema = z.object({
   portalName: z.string().min(1).max(100),
   isPrivate: z.boolean().default(false),
   accessKey: z.string().max(100).optional(),
-  links: z.array(LinkInputSchema).default([]),
+  links: z.array(LinkInputSchema).max(100, "Maximum 100 links allowed").default([]),
+  blocks: z.array(BlockInputSchema).max(300, "Maximum 300 blocks allowed").optional(),
+  theme: PortalThemeSchema.optional(),
 })
 
 export type PortalCreate = z.infer<typeof PortalCreateSchema>
@@ -94,7 +149,9 @@ export type PortalCreate = z.infer<typeof PortalCreateSchema>
 export const PortalUpdateSchema = z.object({
   isPrivate: z.boolean().optional(),
   accessKey: z.string().max(100).optional(),
-  links: z.array(LinkInputSchema).optional(),
+  links: z.array(LinkInputSchema).max(100, "Maximum 100 links allowed").optional(),
+  blocks: z.array(BlockInputSchema).max(300, "Maximum 300 blocks allowed").optional(),
+  theme: PortalThemeSchema.optional(),
 })
 
 export type PortalUpdate = z.infer<typeof PortalUpdateSchema>
@@ -105,6 +162,8 @@ export const PortalDetailSchema = z.object({
   isPrivate: z.boolean(),
   accessKey: z.string().optional(),
   links: z.array(LinkInputSchema),
+  blocks: z.array(BlockInputSchema).optional(),
+  theme: PortalThemeSchema.optional(),
   lastAccessedAt: z.date(),
   expiresAt: z.date(),
   createdAt: z.date(),

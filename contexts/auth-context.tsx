@@ -1,6 +1,7 @@
 "use client"
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react"
+import { apiFetch } from "@/lib/api"
 
 type User = {
   id: string
@@ -28,9 +29,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refreshUser = async () => {
     try {
-      const response = await fetch("/api/auth/me", {
-        credentials: "include",
-      })
+      const response = await apiFetch("/api/auth/me")
 
       if (!response.ok) {
         setUser(null)
@@ -56,21 +55,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   const logout = async () => {
-    await fetch("/api/auth/logout", {
+    await apiFetch("/api/auth/logout", {
       method: "POST",
-      credentials: "include",
     })
     setUser(null)
   }
 
   const updateUsername = async (username: string) => {
     try {
-      const response = await fetch("/api/auth/username", {
+      const response = await apiFetch("/api/auth/username", {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
         },
-        credentials: "include",
         body: JSON.stringify({ username }),
       })
 

@@ -1,12 +1,14 @@
 import { type Router, type Request, type Response } from "express"
+import { randomUUID } from "node:crypto"
 import dbConnect from "../../lib/mongodb"
 import Portal from "../../models/Portal"
 import { CACHE_TTL, PORTAL_ACTIVITY_EXTENSION_MONTHS } from "../config/constants"
-import { type PartialLinkInput, type PortalBody, type LinkWithId, type PortalCreate, PortalCreateSchema, LinkMutationRequestSchema } from "../../schemas"
-import { getQueryValue, getParam, hashSecret, addMonths } from "../utils/string"
+import { type BlockInput, type PartialLinkInput, type PortalBody, type LinkInput, type LinkWithId, type PortalCreate, PortalCreateSchema } from "../../schemas"
+import { getQueryValue, getParam, addMonths } from "../utils/string"
 import { normalizeLinks, getValidationErrorMessages } from "../utils/validation"
 import { requireAuthenticated } from "../middleware/auth"
 import { validateBody } from "../middleware/validation"
+import { getSessionUser } from "../utils/cookies"
 import {
   buildActivePortalFilter,
   extendPortalLifetime,
@@ -23,6 +25,95 @@ import {
   invalidatePortalCache,
 } from "../services/cacheService"
 
+type AnalyticsEvent = "view" | "link_click"
+
+function getAccessKeyFromRequest(req: Request) {
+  const headerKey = req.header("x-access-key")
+  if (headerKey && headerKey.trim()) {
+    return headerKey.trim()
+  }
+
+  return getQueryValue(req.query.key as string | string[] | undefined)
+}
+
+function canBypassAccessKey(req: Request, ownerUsername: string) {
+  const sessionUser = getSessionUser(req)
+  if (!sessionUser) {
+    return false
+  }
+
+  return sessionUser.username.toLowerCase().trim() === ownerUsername.toLowerCase().trim()
+}
+
+function normalizeBlocks(blocks: BlockInput[]) {
+  return blocks
+    .map((block, index) => ({
+      ...block,
+      id: block.id || randomUUID(),
+      order: Number.isFinite(block.order) ? block.order : index,
+    }))
+    .sort((a, b) => a.order - b.order)
+}
+
+function linksToBlocks(links: LinkInput[], startOrder = 0): BlockInput[] {
+  return links.map((link, index) => ({
+    id: randomUUID(),
+    type: "link",
+    order: startOrder + index,
+    content: {
+      title: link.title,
+      url: link.url,
+      description: link.description,
+      icon: link.icon,
+    },
+  }))
+}
+
+function blocksToLinks(blocks: BlockInput[]): LinkInput[] {
+  return blocks
+    .filter((block) => block.type === "link")
+    .map((block) => ({
+      title: String(block.content?.title || ""),
+      url: String(block.content?.url || ""),
+      description: typeof block.content?.description === "string" ? block.content.description : undefined,
+      icon: typeof block.content?.icon === "string" ? block.content.icon : undefined,
+    }))
+    .filter((link) => link.title && link.url)
+}
+
+function syncLinkBlocks(existingBlocks: BlockInput[] | undefined, links: LinkInput[]) {
+  const nonLinkBlocks = (existingBlocks || []).filter((block) => block.type !== "link")
+  const maxOrder = nonLinkBlocks.length > 0 ? Math.max(...nonLinkBlocks.map((block) => block.order)) : -1
+  const linkBlocks = linksToBlocks(links, maxOrder + 1)
+  return normalizeBlocks([...nonLinkBlocks, ...linkBlocks])
+}
+
+function toPortalPayload(portal: any) {
+  const payload = typeof portal?.toJSON === "function" ? portal.toJSON() : { ...portal }
+  const rawBlocks = Array.isArray(payload.blocks) ? payload.blocks : []
+  const rawLinks = Array.isArray(payload.links) ? payload.links : []
+
+  const blocks = rawBlocks.length > 0 ? normalizeBlocks(rawBlocks) : linksToBlocks(rawLinks)
+  payload.blocks = blocks
+  payload.links = blocksToLinks(blocks)
+
+  delete payload.accessKey
+  delete payload.analytics
+  return payload
+}
+
+function canAccessPortalForTracking(req: Request, portal: any, key: string | null) {
+  if (!portal.isPrivate) {
+    return true
+  }
+
+  if (canBypassAccessKey(req, portal.username)) {
+    return true
+  }
+
+  return Boolean(key)
+}
+
 export function setupPortalRoutes(router: Router) {
   router.get("/api/portals", async (req: Request, res: Response) => {
     try {
@@ -31,15 +122,14 @@ export function setupPortalRoutes(router: Router) {
 
       const username = getQueryValue(req.query.username as string | string[] | undefined)
       const portalName = getQueryValue(req.query.portalName as string | string[] | undefined)
-      const key = getQueryValue(req.query.key as string | string[] | undefined)
+      const key = getAccessKeyFromRequest(req)
 
       if (username && portalName) {
-        const keyhash = hashSecret(key)
-        const cachedPortal = await getPortalDetailCache(username, portalName, keyhash)
+        const cachedPortal = !key ? await getPortalDetailCache(username, portalName) : null
         if (cachedPortal) {
           await extendPortalLifetimeBySlug(username, portalName)
           res.setHeader("x-cache", "HIT")
-          res.json(cachedPortal)
+          res.json(toPortalPayload(cachedPortal))
           return
         }
 
@@ -49,14 +139,19 @@ export function setupPortalRoutes(router: Router) {
           return
         }
 
-        if (portal.isPrivate && key !== portal.accessKey) {
-          res.status(403).json({ error: "Access denied. This portal is private." })
-          return
+        if (portal.isPrivate && !canBypassAccessKey(req, portal.username)) {
+          const hasValidKey = key ? await portal.compareAccessKey(key) : false
+          if (!hasValidKey) {
+            res.status(403).json({ error: "Access denied. This portal is private." })
+            return
+          }
         }
 
-        const payload = portal.toJSON()
+        const payload = toPortalPayload(portal)
         await extendPortalLifetime(portal.id)
-        await setPortalDetailCache(username, portalName, keyhash, payload, CACHE_TTL.portalDetail)
+        if (!portal.isPrivate) {
+          await setPortalDetailCache(username, portalName, payload, CACHE_TTL.portalDetail)
+        }
         res.setHeader("x-cache", "MISS")
         res.json(payload)
         return
@@ -108,6 +203,8 @@ export function setupPortalRoutes(router: Router) {
         return
       }
 
+      const normalizedLinks = normalizeLinks(body.links)
+      const normalizedBlocks = body.blocks ? normalizeBlocks(body.blocks) : linksToBlocks(normalizedLinks)
       const newPortal = new Portal({
         ownerUserId: authUser.id,
         username: body.username,
@@ -115,14 +212,16 @@ export function setupPortalRoutes(router: Router) {
         slug: `${body.username}/${body.portalName}`,
         isPrivate: Boolean(body.isPrivate),
         accessKey: body.isPrivate ? body.accessKey : undefined,
-        links: normalizeLinks(body.links),
+        links: blocksToLinks(normalizedBlocks),
+        blocks: normalizedBlocks,
+        theme: body.theme,
         lastAccessedAt: new Date(),
         expiresAt: addMonths(new Date(), PORTAL_ACTIVITY_EXTENSION_MONTHS),
       })
 
       await newPortal.save()
       await invalidatePortalCache(body.username, body.portalName)
-      res.status(201).json(newPortal)
+      res.status(201).json(toPortalPayload(newPortal))
     } catch (error) {
       console.error("Error creating portal:", error)
 
@@ -156,7 +255,7 @@ export function setupPortalRoutes(router: Router) {
         query.limit(limit)
       }
 
-      const publicPortals = await query.lean()
+      const publicPortals = (await query.lean()).map((portal) => toPortalPayload(portal))
       await setPublicPortalsCache(normalizedLimit, publicPortals, CACHE_TTL.publicPortals)
       res.setHeader("x-cache", "MISS")
       res.json(publicPortals)
@@ -182,7 +281,10 @@ export function setupPortalRoutes(router: Router) {
         return
       }
 
-      const portals = await Portal.find({ username, ...buildActivePortalFilter(new Date()) }).sort({ createdAt: -1 }).lean()
+      const portals = (await Portal.find({ username, ...buildActivePortalFilter(new Date()) })
+        .sort({ createdAt: -1 })
+        .select("-accessKey")
+        .lean()).map((portal) => toPortalPayload(portal))
 
       await setUserPortalsCache(username, portals, CACHE_TTL.userPortals)
       res.setHeader("x-cache", "MISS")
@@ -200,18 +302,17 @@ export function setupPortalRoutes(router: Router) {
 
       const username = getParam(req.params.username)
       const portalName = getParam(req.params.portalName)
-      const key = getQueryValue(req.query.key as string | string[] | undefined)
+      const key = getAccessKeyFromRequest(req)
 
       if (!username || !portalName) {
         res.status(400).json({ error: "Username and portal name are required" })
         return
       }
-      const keyhash = hashSecret(key)
-      const cachedPortal = await getPortalDetailCache(username, portalName, keyhash)
+      const cachedPortal = !key ? await getPortalDetailCache(username, portalName) : null
       if (cachedPortal) {
         await extendPortalLifetimeBySlug(username, portalName)
         res.setHeader("x-cache", "HIT")
-        res.json(cachedPortal)
+        res.json(toPortalPayload(cachedPortal))
         return
       }
 
@@ -222,14 +323,19 @@ export function setupPortalRoutes(router: Router) {
         return
       }
 
-      if (portal.isPrivate && key !== portal.accessKey) {
-        res.status(403).json({ error: "Access denied. This portal is private.", isPrivate: true })
-        return
+      if (portal.isPrivate && !canBypassAccessKey(req, portal.username)) {
+        const hasValidKey = key ? await portal.compareAccessKey(key) : false
+        if (!hasValidKey) {
+          res.status(403).json({ error: "Access denied. This portal is private.", isPrivate: true })
+          return
+        }
       }
 
-      const payload = portal.toJSON()
+      const payload = toPortalPayload(portal)
       await extendPortalLifetime(portal.id)
-      await setPortalDetailCache(username, portalName, keyhash, payload, CACHE_TTL.portalDetail)
+      if (!portal.isPrivate) {
+        await setPortalDetailCache(username, portalName, payload, CACHE_TTL.portalDetail)
+      }
       res.setHeader("x-cache", "MISS")
       res.json(payload)
     } catch (error) {
@@ -249,7 +355,6 @@ export function setupPortalRoutes(router: Router) {
 
       const username = getParam(req.params.username)
       const portalName = getParam(req.params.portalName)
-      const key = getQueryValue(req.query.key as string | string[] | undefined)
       const body = req.body as PortalBody
 
       if (!username || !portalName) {
@@ -269,11 +374,6 @@ export function setupPortalRoutes(router: Router) {
         return
       }
 
-      if (portal.isPrivate && key !== portal.accessKey) {
-        res.status(403).json({ error: "Access denied. This portal is private." })
-        return
-      }
-
       if (body.isPrivate !== undefined) {
         portal.isPrivate = body.isPrivate
       }
@@ -282,13 +382,23 @@ export function setupPortalRoutes(router: Router) {
         portal.accessKey = body.accessKey
       }
 
-      if (body.links) {
-        portal.links = normalizeLinks(body.links)
+      if (body.blocks) {
+        const normalizedBlocks = normalizeBlocks(body.blocks)
+        portal.blocks = normalizedBlocks as any
+        portal.links = blocksToLinks(normalizedBlocks) as any
+      } else if (body.links) {
+        const normalizedLinks = normalizeLinks(body.links)
+        portal.links = normalizedLinks as any
+        portal.blocks = syncLinkBlocks((portal as any).blocks || [], normalizedLinks) as any
+      }
+
+      if (body.theme !== undefined) {
+        portal.theme = body.theme as any
       }
 
       await portal.save()
       await invalidatePortalCache(username, portalName)
-      res.json(portal)
+      res.json(toPortalPayload(portal))
     } catch (error) {
       console.error("Error updating portal:", error)
 
@@ -313,7 +423,6 @@ export function setupPortalRoutes(router: Router) {
 
       const username = getParam(req.params.username)
       const portalName = getParam(req.params.portalName)
-      const key = getQueryValue(req.query.key as string | string[] | undefined)
 
       if (!username || !portalName) {
         res.status(400).json({ error: "Username and portal name are required" })
@@ -329,11 +438,6 @@ export function setupPortalRoutes(router: Router) {
 
       if (!portal) {
         res.status(404).json({ error: "Portal not found" })
-        return
-      }
-
-      if (portal.isPrivate && key !== portal.accessKey) {
-        res.status(403).json({ error: "Access denied. This portal is private." })
         return
       }
 
@@ -357,7 +461,6 @@ export function setupPortalRoutes(router: Router) {
 
       const username = getParam(req.params.username)
       const portalName = getParam(req.params.portalName)
-      const key = getQueryValue(req.query.key as string | string[] | undefined)
       const body = req.body as PartialLinkInput
 
       if (!username || !portalName) {
@@ -377,13 +480,13 @@ export function setupPortalRoutes(router: Router) {
         return
       }
 
-      if (portal.isPrivate && key !== portal.accessKey) {
-        res.status(403).json({ error: "Access denied. This portal is private." })
+      if (!body.title || !body.url) {
+        res.status(400).json({ error: "Title and URL are required" })
         return
       }
 
-      if (!body.title || !body.url) {
-        res.status(400).json({ error: "Title and URL are required" })
+      if (portal.links.length >= 100) {
+        res.status(400).json({ error: "Maximum 100 links allowed" })
         return
       }
 
@@ -393,10 +496,11 @@ export function setupPortalRoutes(router: Router) {
         description: body.description || undefined,
         icon: body.icon || undefined,
       })
+      portal.blocks = syncLinkBlocks((portal as any).blocks || [], portal.links as any) as any
 
       await portal.save()
       await invalidatePortalCache(username, portalName)
-      res.json(portal)
+      res.json(toPortalPayload(portal))
     } catch (error) {
       console.error("Error adding link:", error)
       res.status(500).json({ error: "Failed to add link" })
@@ -414,7 +518,6 @@ export function setupPortalRoutes(router: Router) {
 
       const username = getParam(req.params.username)
       const portalName = getParam(req.params.portalName)
-      const key = getQueryValue(req.query.key as string | string[] | undefined)
       const linkId = getQueryValue(req.query.linkId as string | string[] | undefined)
       const body = req.body as PartialLinkInput
 
@@ -440,11 +543,6 @@ export function setupPortalRoutes(router: Router) {
         return
       }
 
-      if (portal.isPrivate && key !== portal.accessKey) {
-        res.status(403).json({ error: "Access denied. This portal is private." })
-        return
-      }
-
       const linkIndex = portal.links.findIndex((link) => (link as LinkWithId)._id?.toString() === linkId)
 
       if (linkIndex === -1) {
@@ -460,10 +558,11 @@ export function setupPortalRoutes(router: Router) {
       }
       portal.links[linkIndex].description = body.description || undefined
       portal.links[linkIndex].icon = body.icon || undefined
+      portal.blocks = syncLinkBlocks((portal as any).blocks || [], portal.links as any) as any
 
       await portal.save()
       await invalidatePortalCache(username, portalName)
-      res.json(portal)
+      res.json(toPortalPayload(portal))
     } catch (error) {
       console.error("Error updating link:", error)
       res.status(500).json({ error: "Failed to update link" })
@@ -481,7 +580,6 @@ export function setupPortalRoutes(router: Router) {
 
       const username = getParam(req.params.username)
       const portalName = getParam(req.params.portalName)
-      const key = getQueryValue(req.query.key as string | string[] | undefined)
       const linkId = getQueryValue(req.query.linkId as string | string[] | undefined)
 
       if (!username || !portalName) {
@@ -506,128 +604,115 @@ export function setupPortalRoutes(router: Router) {
         return
       }
 
-      if (portal.isPrivate && key !== portal.accessKey) {
-        res.status(403).json({ error: "Access denied. This portal is private." })
-        return
-      }
-
       portal.links = portal.links.filter((link) => (link as LinkWithId)._id?.toString() !== linkId)
+      portal.blocks = syncLinkBlocks((portal as any).blocks || [], portal.links as any) as any
 
       await portal.save()
       await invalidatePortalCache(username, portalName)
-      res.json(portal)
+      res.json(toPortalPayload(portal))
     } catch (error) {
       console.error("Error deleting link:", error)
       res.status(500).json({ error: "Failed to delete link" })
     }
   })
 
-  router.put("/api/portals/:username/:portalName/links/:id", async (req: Request, res: Response) => {
+  router.post("/api/portals/:username/:portalName/analytics/events", async (req: Request, res: Response) => {
     try {
       await dbConnect()
-      const authUser = requireAuthenticated(req, res)
-      if (!authUser) {
-        return
-      }
-      await extendUserPortals(authUser.id, authUser.username)
 
       const username = getParam(req.params.username)
       const portalName = getParam(req.params.portalName)
-      const id = getParam(req.params.id)
-      const key = getQueryValue(req.query.key as string | string[] | undefined)
-      const body = req.body as PartialLinkInput
+      const key = getAccessKeyFromRequest(req)
+      const event = getQueryValue(req.body?.event as string | string[] | undefined) as AnalyticsEvent | null
+      const linkId = getQueryValue(req.body?.linkId as string | string[] | undefined)
 
-      if (!username || !portalName || !id) {
-        res.status(400).json({ error: "Username, portal name, and link ID are required" })
+      if (!username || !portalName) {
+        res.status(400).json({ error: "Username and portal name are required" })
         return
       }
 
-      if (authUser.username !== username.toLowerCase().trim()) {
-        res.status(403).json({ error: "Only the owner can update links in this portal" })
+      if (event !== "view" && event !== "link_click") {
+        res.status(400).json({ error: "Invalid analytics event" })
+        return
+      }
+
+      if (event === "link_click" && !linkId) {
+        res.status(400).json({ error: "Link ID is required for link click events" })
         return
       }
 
       const portal = await Portal.findOne({ username, portalName, ...buildActivePortalFilter(new Date()) })
-
       if (!portal) {
         res.status(404).json({ error: "Portal not found" })
         return
       }
 
-      if (portal.isPrivate && key !== portal.accessKey) {
-        res.status(403).json({ error: "Access denied. This portal is private." })
-        return
+      if (!canAccessPortalForTracking(req, portal, key ?? null)) {
+        const hasValidKey = key ? await portal.compareAccessKey(key) : false
+        if (!hasValidKey) {
+          res.status(403).json({ error: "Access denied. This portal is private." })
+          return
+        }
       }
 
-      const linkIndex = portal.links.findIndex((link) => (link as LinkWithId)._id?.toString() === id)
-
-      if (linkIndex === -1) {
-        res.status(404).json({ error: "Link not found" })
-        return
+      if (event === "view") {
+        portal.analytics.pageViews += 1
+      } else if (linkId) {
+        const existingIndex = portal.analytics.linkClicks.findIndex((entry) => entry.linkId === linkId)
+        if (existingIndex === -1) {
+          portal.analytics.linkClicks.push({ linkId, count: 1 })
+        } else {
+          portal.analytics.linkClicks[existingIndex].count += 1
+        }
       }
-
-      if (body.title) {
-        portal.links[linkIndex].title = body.title
-      }
-      if (body.url) {
-        portal.links[linkIndex].url = body.url
-      }
-      portal.links[linkIndex].description = body.description || undefined
-      portal.links[linkIndex].icon = body.icon || undefined
 
       await portal.save()
-      await invalidatePortalCache(username, portalName)
-      res.json(portal)
+      res.status(204).send()
     } catch (error) {
-      console.error("Error updating link:", error)
-      res.status(500).json({ error: "Failed to update link" })
+      console.error("Error tracking portal analytics event:", error)
+      res.status(500).json({ error: "Failed to track analytics event" })
     }
   })
 
-  router.delete("/api/portals/:username/:portalName/links/:id", async (req: Request, res: Response) => {
+  router.get("/api/portals/:username/:portalName/analytics", async (req: Request, res: Response) => {
     try {
       await dbConnect()
       const authUser = requireAuthenticated(req, res)
       if (!authUser) {
         return
       }
-      await extendUserPortals(authUser.id, authUser.username)
 
       const username = getParam(req.params.username)
       const portalName = getParam(req.params.portalName)
-      const id = getParam(req.params.id)
-      const key = getQueryValue(req.query.key as string | string[] | undefined)
-
-      if (!username || !portalName || !id) {
-        res.status(400).json({ error: "Username, portal name, and link ID are required" })
+      if (!username || !portalName) {
+        res.status(400).json({ error: "Username and portal name are required" })
         return
       }
 
       if (authUser.username !== username.toLowerCase().trim()) {
-        res.status(403).json({ error: "Only the owner can delete links from this portal" })
+        res.status(403).json({ error: "Only the owner can view analytics" })
         return
       }
 
-      const portal = await Portal.findOne({ username, portalName, ...buildActivePortalFilter(new Date()) })
-
+      const portal = await Portal.findOne({ username, portalName, ...buildActivePortalFilter(new Date()) }).lean()
       if (!portal) {
         res.status(404).json({ error: "Portal not found" })
         return
       }
 
-      if (portal.isPrivate && key !== portal.accessKey) {
-        res.status(403).json({ error: "Access denied. This portal is private." })
-        return
-      }
+      const pageViews = portal.analytics?.pageViews || 0
+      const rawClicks = portal.analytics?.linkClicks || []
+      const totalClicks = rawClicks.reduce((sum, entry) => sum + (entry.count || 0), 0)
 
-      portal.links = portal.links.filter((link) => (link as LinkWithId)._id?.toString() !== id)
-
-      await portal.save()
-      await invalidatePortalCache(username, portalName)
-      res.json(portal)
+      res.json({
+        pageViews,
+        totalClicks,
+        clickThroughRate: pageViews > 0 ? Number(((totalClicks / pageViews) * 100).toFixed(2)) : 0,
+        linkClicks: rawClicks,
+      })
     } catch (error) {
-      console.error("Error deleting link:", error)
-      res.status(500).json({ error: "Failed to delete link" })
+      console.error("Error fetching portal analytics:", error)
+      res.status(500).json({ error: "Failed to fetch portal analytics" })
     }
   })
 }
