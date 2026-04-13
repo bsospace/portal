@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import Link from "next/link"
+import { Link } from "@tanstack/react-router"
 import { ExternalLink } from "lucide-react"
 
 import {
@@ -42,11 +42,8 @@ export function RecentPortals() {
 
   return (
     <section className="container mx-auto py-12" id="recent">
-      <div className="mb-8 flex items-center justify-between">
+      <div className="mb-8">
         <h2 className="text-2xl font-bold tracking-tight">Recent Public Portals</h2>
-        <Link href="/explore" className="text-sm font-medium text-primary hover:underline">
-          View all
-        </Link>
       </div>
 
       {loading ? (
@@ -101,7 +98,8 @@ export function RecentPortals() {
               </CardContent>
               <CardFooter>
                 <Link
-                  href={`/${portal.username}/${portal.portalName}`}
+                  to="/$username/$portalName"
+                  params={{ username: portal.username, portalName: portal.portalName }}
                   className="flex items-center text-sm font-medium text-primary hover:underline"
                 >
                   Visit Portal <ExternalLink className="ml-1 h-3 w-3" />

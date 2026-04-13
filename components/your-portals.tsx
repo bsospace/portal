@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import Link from "next/link"
+import { Link } from "@tanstack/react-router"
 import { Plus, ExternalLink } from "lucide-react"
 import {
     Card,
@@ -63,7 +63,8 @@ export function YourPortalsCard({ username }: { username: string }) {
                     <p className="text-xs text-muted-foreground">{portal.links.length} links</p>
                     </div>
                     <Link
-                    href={`/${portal.slug}`}
+                    to="/$username/$portalName"
+                    params={{ username: portal.username, portalName: portal.portalName }}
                     className="text-sm font-medium text-primary hover:underline flex items-center"
                     >
                     Open <ExternalLink className="ml-1 h-3 w-3" />
@@ -84,7 +85,7 @@ export function YourPortalsCard({ username }: { username: string }) {
 
         <CardFooter>
             <Button className="w-full" asChild>
-            <Link href="/create">
+            <Link to="/create">
                 Create Portal <Plus className="ml-2 h-4 w-4" />
             </Link>
             </Button>

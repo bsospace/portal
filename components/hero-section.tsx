@@ -1,4 +1,4 @@
-import Link from "next/link"
+import { Link } from "@tanstack/react-router"
 import { ArrowRight } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
@@ -18,12 +18,14 @@ export function HeroSection() {
           </div>
           <div className="flex flex-col gap-2 min-[400px]:flex-row">
             <Button asChild>
-              <Link href="/create">
+              <Link to="/create">
                 Create Your Portal <ArrowRight className="ml-2 h-4 w-4" />
               </Link>
             </Button>
             <Button variant="outline" asChild>
-              <Link href="#recent">Explore Portals</Link>
+              <Link to="/" hash="recent">
+                View Examples
+              </Link>
             </Button>
           </div>
         </div>

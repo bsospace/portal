@@ -1,0 +1,10 @@
+node_modules
+pnpm-store
+.git
+.gitignore
+.vscode
+dist
+build-server
+.env*
+!.env.example
+README.md

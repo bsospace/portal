@@ -1,5 +1,13 @@
 import mongoose, { Schema, type Document, type Model } from "mongoose"
 
+type PortalJsonShape = {
+  _id?: { toString: () => string }
+  __v?: number
+  id?: string
+  isPrivate?: boolean
+  accessKey?: string
+}
+
 // Link interface
 export interface ILink {
   title: string
@@ -18,6 +26,7 @@ const LinkSchema = new Schema<ILink>({
 
 // Portal interface
 export interface IPortal extends Document {
+  ownerUserId: string
   username: string
   portalName: string
   description?: string
@@ -25,6 +34,8 @@ export interface IPortal extends Document {
   isPrivate: boolean
   accessKey?: string
   links: ILink[]
+  lastAccessedAt: Date
+  expiresAt: Date
   createdAt: Date
   updatedAt: Date
 }
@@ -32,6 +43,13 @@ export interface IPortal extends Document {
 // Portal schema
 const PortalSchema = new Schema<IPortal>(
   {
+    ownerUserId: {
+      type: String,
+      required: false,
+      default: "",
+      index: true,
+      trim: true,
+    },
     username: {
       type: String,
       required: true,
@@ -64,14 +82,32 @@ const PortalSchema = new Schema<IPortal>(
       },
     },
     links: [LinkSchema],
+    lastAccessedAt: {
+      type: Date,
+      required: false,
+      default: () => new Date(),
+      index: true,
+    },
+    expiresAt: {
+      type: Date,
+      required: false,
+      default: () => {
+        const nextExpiry = new Date()
+        nextExpiry.setMonth(nextExpiry.getMonth() + 6)
+        return nextExpiry
+      },
+      index: true,
+    },
   },
   {
     timestamps: true,
     // Add virtual for id
     toJSON: {
       virtuals: true,
-      transform: (doc, ret) => {
-        ret.id = ret._id
+      transform: (_doc, ret: PortalJsonShape) => {
+        if (ret._id) {
+          ret.id = ret._id.toString()
+        }
         delete ret._id
         delete ret.__v
         // Don't expose the access key
@@ -87,11 +123,10 @@ const PortalSchema = new Schema<IPortal>(
 PortalSchema.index({ username: 1, portalName: 1 }, { unique: true })
 
 // Create the slug before saving
-PortalSchema.pre("save", function (next) {
+PortalSchema.pre("save", function () {
   if (this.isModified("username") || this.isModified("portalName")) {
     this.slug = `${this.username}/${this.portalName}`
   }
-  next()
 })
 
 // Use existing model or create a new one

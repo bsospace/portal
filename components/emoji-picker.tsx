@@ -11,6 +11,10 @@ interface EmojiPickerProps {
   onEmojiSelect: (emoji: string) => void
 }
 
+type EmojiSelection = {
+  native: string
+}
+
 export function EmojiPicker({ onEmojiSelect }: EmojiPickerProps) {
   const [isMounted, setIsMounted] = useState(false)
 
@@ -37,7 +41,7 @@ export function EmojiPicker({ onEmojiSelect }: EmojiPickerProps) {
       <PopoverContent className="w-auto p-0" align="start">
         <Picker
           data={data}
-          onEmojiSelect={(emoji: any) => onEmojiSelect(emoji.native)}
+          onEmojiSelect={(emoji: EmojiSelection) => onEmojiSelect(emoji.native)}
           theme="light"
           previewPosition="none"
           skinTonePosition="none"

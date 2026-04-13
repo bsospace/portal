@@ -319,18 +319,17 @@ ChartLegendContent.displayName = "ChartLegend"
 // Helper to extract item config from a payload.
 function getPayloadConfigFromPayload(
   config: ChartConfig,
-  payload: unknown,
+  payload: Record<string, string | number | object | null | undefined> | null,
   key: string
 ) {
-  if (typeof payload !== "object" || payload === null) {
+  if (payload === null) {
     return undefined
   }
 
+  const nestedPayload = payload.payload
   const payloadPayload =
-    "payload" in payload &&
-    typeof payload.payload === "object" &&
-    payload.payload !== null
-      ? payload.payload
+    typeof nestedPayload === "object" && nestedPayload !== null
+      ? (nestedPayload as Record<string, string | number | object | null | undefined>)
       : undefined
 
   let configLabelKey: string = key

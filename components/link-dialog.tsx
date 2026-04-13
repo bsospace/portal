@@ -25,9 +25,9 @@ interface LinkItem {
   _id?: string
   title: string
   url: string
-  description: string
-  icon: string
-  iconType: "emoji" | "image"
+  description?: string
+  icon?: string
+  iconType?: "emoji" | "image"
 }
 
 interface LinkDialogProps {

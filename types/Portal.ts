@@ -13,6 +13,8 @@ export interface IPortal {
     slug: string
     isPrivate: boolean
     links: ILink[]
+    lastAccessedAt: string
+    expiresAt: string
     createdAt: string
     updatedAt: string
 }
