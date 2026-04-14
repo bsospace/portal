@@ -1,7 +1,6 @@
 "use client"
 
 import { useState, useEffect } from "react"
-import data from "@emoji-mart/data"
 import Picker from "@emoji-mart/react"
 import { Smile } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -14,6 +13,8 @@ interface EmojiPickerProps {
 type EmojiSelection = {
   native: string
 }
+
+const emojiDataUrl = "https://cdn.jsdelivr.net/npm/@emoji-mart/data"
 
 export function EmojiPicker({ onEmojiSelect }: EmojiPickerProps) {
   const [isMounted, setIsMounted] = useState(false)
@@ -40,7 +41,10 @@ export function EmojiPicker({ onEmojiSelect }: EmojiPickerProps) {
       </PopoverTrigger>
       <PopoverContent className="w-auto p-0" align="start">
         <Picker
-          data={data}
+          data={async () => {
+            const response = await fetch(emojiDataUrl)
+            return response.json()
+          }}
           onEmojiSelect={(emoji: EmojiSelection) => onEmojiSelect(emoji.native)}
           theme="light"
           previewPosition="none"

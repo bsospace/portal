@@ -89,7 +89,7 @@ export async function getOrCreateUser(googlePayload: any) {
       name: googlePayload.name,
       picture: googlePayload.picture,
       username: generatedUsername,
-      lastUsernameChangeAt: now,
+      lastUsernameChangeAt: new Date(0),
       lastActiveAt: now,
     })
   } else {
@@ -110,6 +110,8 @@ export function createUserSession(user: any): UserSession {
     email: user.email,
     name: user.name,
     picture: user.picture,
+    hasSetUsername: user.hasSetUsername,
+    lastUsernameChangeAt: user.lastUsernameChangeAt.toISOString(),
   }
 }
 

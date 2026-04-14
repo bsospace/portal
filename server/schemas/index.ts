@@ -16,6 +16,8 @@ export const UserSessionSchema = z.object({
   email: z.string().email("Invalid email"),
   name: z.string().min(1, "Name is required"),
   picture: z.string().url("Invalid picture URL").optional(),
+  hasSetUsername: z.boolean().default(false),
+  lastUsernameChangeAt: z.string().datetime().optional(),
 })
 
 export type UserSession = z.infer<typeof UserSessionSchema>

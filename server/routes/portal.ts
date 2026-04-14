@@ -656,17 +656,18 @@ export function setupPortalRoutes(router: Router) {
       }
 
       if (event === "view") {
-        portal.analytics.pageViews += 1
+        await Portal.updateOne({ _id: portal._id }, { $inc: { "analytics.pageViews": 1 } })
       } else if (linkId) {
-        const existingIndex = portal.analytics.linkClicks.findIndex((entry) => entry.linkId === linkId)
-        if (existingIndex === -1) {
-          portal.analytics.linkClicks.push({ linkId, count: 1 })
-        } else {
-          portal.analytics.linkClicks[existingIndex].count += 1
+        const incrementExisting = await Portal.updateOne(
+          { _id: portal._id, "analytics.linkClicks.linkId": linkId },
+          { $inc: { "analytics.linkClicks.$.count": 1 } },
+        )
+
+        if ((incrementExisting.modifiedCount || 0) === 0) {
+          await Portal.updateOne({ _id: portal._id }, { $push: { "analytics.linkClicks": { linkId, count: 1 } } })
         }
       }
 
-      await portal.save()
       res.status(204).send()
     } catch (error) {
       console.error("Error tracking portal analytics event:", error)

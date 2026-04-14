@@ -4,9 +4,15 @@ services:
       context: .
       dockerfile: Dockerfile
     container_name: portal-app
+    env_file:
+      - .env
     environment:
       NODE_ENV: production
       PORT: 3000
+      BASE_URL: http://localhost:3000
+      APP_URL: http://localhost:3000
+      CORS_ORIGINS: http://localhost:3000,https://agenth.withyamroll.com
+      TRUST_PROXY: "false"
       MONGODB_URI: mongodb://mongo:27017/portal
       REDIS_URL: redis://redis:6379
     ports:

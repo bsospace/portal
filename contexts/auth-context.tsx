@@ -9,6 +9,8 @@ type User = {
   email: string
   name: string
   picture?: string
+  hasSetUsername: boolean
+  lastUsernameChangeAt: string
 }
 
 type AuthContextType = {
@@ -16,7 +18,8 @@ type AuthContextType = {
   isLoading: boolean
   signInWithGoogle: () => void
   logout: () => Promise<void>
-  updateUsername: (username: string) => Promise<{ ok: boolean; message?: string }>
+  updateUsername: (username: string) => Promise<{ ok: boolean; message?: string; nextAllowedAt?: string }>
+  checkUsernameAvailability: (username: string) => Promise<{ available: boolean; message: string }>
   isOwner: (username: string) => boolean
   refreshUser: () => Promise<void>
 }
@@ -84,6 +87,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return {
           ok: false,
           message: `${payload.error || "Failed to update username"}${nextAllowedText}`,
+          nextAllowedAt: payload.nextAllowedAt,
         }
       }
 
@@ -98,12 +102,38 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }
 
+  const checkUsernameAvailability = async (username: string) => {
+    try {
+      const response = await apiFetch("/api/auth/check-username", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ username }),
+      })
+
+      const payload = (await response.json()) as {
+        available: boolean
+        message: string
+        reason?: string
+      }
+
+      return {
+        available: payload.available,
+        message: payload.message,
+      }
+    } catch (error) {
+      console.error("Failed to check username availability:", error)
+      return { available: false, message: "Failed to check username availability" }
+    }
+  }
+
   const isOwner = (portalUsername: string) => {
     return user?.username === portalUsername.toLowerCase().trim()
   }
 
   return (
-    <AuthContext.Provider value={{ user, isLoading, signInWithGoogle, logout, updateUsername, isOwner, refreshUser }}>
+    <AuthContext.Provider value={{ user, isLoading, signInWithGoogle, logout, updateUsername, checkUsernameAvailability, isOwner, refreshUser }}>
       {children}
     </AuthContext.Provider>
   )

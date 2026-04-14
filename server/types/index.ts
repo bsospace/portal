@@ -42,6 +42,8 @@ export type UserSession = {
   email: string
   name: string
   picture?: string
+  hasSetUsername: boolean
+  lastUsernameChangeAt?: string
 }
 
 export type SignedCookiePayload = {

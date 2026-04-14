@@ -6,6 +6,7 @@ export interface IUser extends Document {
   name: string
   picture?: string
   username: string
+  hasSetUsername: boolean
   lastUsernameChangeAt: Date
   lastActiveAt: Date
   createdAt: Date
@@ -45,6 +46,12 @@ const UserSchema = new Schema<IUser>(
       trim: true,
       lowercase: true,
       match: [/^[a-z0-9_-]+$/, "Username can only contain lowercase letters, numbers, underscores and hyphens"],
+    },
+    hasSetUsername: {
+      type: Boolean,
+      required: true,
+      default: false,
+      index: true,
     },
     lastUsernameChangeAt: {
       type: Date,

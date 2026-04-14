@@ -2,7 +2,7 @@
 
 import type React from "react"
 
-import { useState, useEffect } from "react"
+import { lazy, Suspense, useState, useEffect } from "react"
 import { Plus, Link2, Image, Smile } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
@@ -19,7 +19,11 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { EmojiPicker } from "@/components/emoji-picker"
+
+const EmojiPicker = lazy(async () => {
+  const module = await import("@/components/emoji-picker")
+  return { default: module.EmojiPicker }
+})
 
 interface LinkItem {
   _id?: string
@@ -203,7 +207,15 @@ export function LinkDialog({
                         className="font-emoji text-2xl"
                       />
                     </div>
-                    <EmojiPicker onEmojiSelect={handleEmojiSelect} />
+                    <Suspense
+                      fallback={
+                        <Button variant="outline" size="icon" disabled>
+                          <Smile className="h-4 w-4" />
+                        </Button>
+                      }
+                    >
+                      <EmojiPicker onEmojiSelect={handleEmojiSelect} />
+                    </Suspense>
                   </div>
                   {link.icon && (
                     <div className="mt-2 text-center">

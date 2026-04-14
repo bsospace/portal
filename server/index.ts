@@ -33,9 +33,9 @@ app.use(
         defaultSrc: ["'self'"],
         connectSrc: ["'self'", ...allowedOrigins],
         imgSrc: ["'self'", "data:", "https:"],
-        scriptSrc: ["'self'"],
-        styleSrc: ["'self'", "'unsafe-inline'"],
-        fontSrc: ["'self'", "data:", "https:"],
+        scriptSrc: ["'self'", "https://static.cloudflareinsights.com"],
+        styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+        fontSrc: ["'self'", "data:", "https:", "https://fonts.gstatic.com"],
         frameAncestors: ["'none'"],
       },
     },
@@ -63,12 +63,16 @@ app.use(compression())
 app.use(express.json({ limit: "1mb" }))
 app.use(csrfProtection)
 
-const authRateLimiter = rateLimit({
+// Rate limiters for different endpoints
+const loginRateLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 60,
+  max: 5, // 5 login attempts per 15 minutes
   standardHeaders: true,
   legacyHeaders: false,
 })
+
+// Username endpoint is rate-limited by database cooldown (15 days), so NO HTTP rate limit needed
+// This prevents 429 errors when users check availability or try to change
 
 const portalRateLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -77,7 +81,12 @@ const portalRateLimiter = rateLimit({
   legacyHeaders: false,
 })
 
-app.use("/api/auth", authRateLimiter)
+// Apply rate limiter only to login/oauth routes (not to username endpoints)
+app.use("/api/auth/google/start", loginRateLimiter)
+app.use("/api/auth/google/callback", loginRateLimiter)
+// No rate limiter on /api/auth/username (database cooldown is sufficient)
+// No rate limiter on /api/auth/me or /api/auth/logout (safe operations)
+
 app.use("/api/portals", portalRateLimiter)
 
 // Static files (production only)
